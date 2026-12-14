@@ -38,6 +38,14 @@ Tout passe par `scripts/demande-passage.cjs` (Playwright, sortie JSON). Lancer d
 5. **Confirmation explicite obligatoire** : n'envoyer qu'après un « oui / envoie » de l'utilisateur sur ce résumé précis. Puis relancer la même commande avec `--envoyer`.
 6. **Compte rendu** : rapporter `ok`, `message_site` et `url_apres_envoi`. Si `ok` est `false`, montrer `erreurs_formulaire` et la capture après envoi ; ne pas renvoyer automatiquement (risque de doublon). Chaque envoi est journalisé dans `data/historique.jsonl` : le consulter avant d'envoyer pour éviter une demande en double.
 
+## Autres demandes courantes
+
+- **Horaires seulement** (« quels passages vendredi ? ») : étape 3 uniquement, ne rien remplir ni envoyer.
+- **Aller-retour / plusieurs mouvements** : une simulation + une confirmation par mouvement (l'utilisateur peut confirmer les deux d'un coup après avoir vu les deux résumés).
+- **Autre bateau** : créer `data/bateaux/<nom>.json` (même format que l'exemple) et passer `--bateau data/bateaux/<nom>.json`. Ne pas écraser `data/bateau.json`.
+- **Modifier le bateau** (longueur, téléphone…) : éditer `data/bateau.json` et montrer le résultat.
+- **Historique / doublon** : lire `data/historique.jsonl` (une ligne JSON par envoi) et résumer date, trajet, créneau, `ok`.
+
 ## Règles
 
 - Jamais de `--envoyer` sans confirmation explicite de l'utilisateur pour cette demande.
