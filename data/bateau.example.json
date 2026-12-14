@@ -1,0 +1,9 @@
+{
+  "nom": "Mon Bateau",
+  "immatriculation": "LH 123456",
+  "longueur": 9.5,
+  "type": "voilier",
+  "email": "moi@example.com",
+  "telephone": "06 00 00 00 00",
+  "commentaire": ""
+}

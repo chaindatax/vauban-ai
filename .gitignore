@@ -1,0 +1,5 @@
+# Données personnelles et traces locales de la demande de passage
+data/bateau.json
+data/historique.jsonl
+data/captures/
+node_modules/
