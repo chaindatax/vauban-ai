@@ -1,0 +1,51 @@
+---
+name: demande-passage
+description: Faire une demande de passage (écluse Quinette / pont de l'Eure) auprès de Le Havre Plaisance via le formulaire https://www.lehavreplaisance.com/demande-de-passage/. Utiliser quand l'utilisateur veut entrer ou sortir du Port Vauban ou de la Zone Technique de l'Escaut, connaître les horaires de passage d'un jour, ou envoyer / préparer une demande de passage.
+---
+
+# Demande de passage – Le Havre Plaisance
+
+Tout passe par `scripts/demande-passage.cjs` (Playwright, sortie JSON). Lancer depuis la racine du dépôt.
+
+## Trajets (`--destination`)
+
+| N | Trajet | Ouvrages |
+|---|--------|----------|
+| 1 | Port Principal → Zone Technique de l'Escaut (entrée) | SAS Quinette |
+| 2 | Port Principal → Port Vauban (entrée) | SAS Quinette + Pont de l'Eure |
+| 3 | Port Vauban → Zone Technique de l'Escaut (sortie) | Pont de l'Eure |
+| 4 | Zone Technique de l'Escaut → Port Principal (sortie) | SAS Quinette |
+| 5 | Zone Technique de l'Escaut → Port Vauban (entrée) | Pont de l'Eure |
+| 6 | Port Vauban → Port Principal (sortie) | Pont de l'Eure + SAS Quinette |
+
+« Rentrer à Vauban depuis la mer » = 2, « sortir de Vauban en mer » = 6. Si l'intention est ambiguë, demander.
+**Une demande par mouvement** (consigne du site) : un aller-retour = deux demandes (ex. 6 puis 2).
+
+## Déroulé
+
+1. **Bateau** : lire `data/bateau.json`. S'il n'existe pas, demander à l'utilisateur nom, immatriculation, longueur (m), type (voilier / moteur / multicoque), email, téléphone, et créer le fichier à partir de `data/bateau.example.json`. Ce fichier est ignoré par git (données personnelles).
+2. **Mouvement** : déterminer trajet, date (AAAA-MM-JJ, résoudre « demain », « samedi »… à partir de la date du jour) et créneau souhaité (matin / soir). Le site n'accepte que des dates dans les 12 mois à venir.
+3. **Créneaux disponibles** :
+   ```bash
+   node scripts/demande-passage.cjs passages --destination 2 --date 2026-06-12
+   ```
+   Présenter les créneaux (période + heures des ouvrages). Si aucun, le dire et proposer un autre jour.
+4. **Simulation** (rien n'est envoyé) :
+   ```bash
+   node scripts/demande-passage.cjs demande --destination 2 --date 2026-06-12 --creneau soir [--commentaire "..."]
+   ```
+   `--creneau` accepte `matin`, `soir` ou le numéro `item` renvoyé par `passages`. Montrer le résumé et la capture (`capture`) à l'utilisateur.
+5. **Confirmation explicite obligatoire** : n'envoyer qu'après un « oui / envoie » de l'utilisateur sur ce résumé précis. Puis relancer la même commande avec `--envoyer`.
+6. **Compte rendu** : rapporter `ok`, `message_site` et `url_apres_envoi`. Si `ok` est `false`, montrer `erreurs_formulaire` et la capture après envoi ; ne pas renvoyer automatiquement (risque de doublon). Chaque envoi est journalisé dans `data/historique.jsonl` : le consulter avant d'envoyer pour éviter une demande en double.
+
+## Règles
+
+- Jamais de `--envoyer` sans confirmation explicite de l'utilisateur pour cette demande.
+- Ne pas boucler ni envoyer en masse : c'est le formulaire public d'un port.
+- La demande n'est pas une réservation confirmée : la capitainerie répond (email / téléphone).
+
+## Dépannage
+
+- Le script a besoin d'accéder à `www.lehavreplaisance.com` et `cdn.jsdelivr.net` (bibliothèque de validation du formulaire).
+- Playwright : `npm install` puis `npx playwright install chromium` sur une machine qui n'a pas Playwright.
+- Si le site change (champs renommés), les sélecteurs sont en tête de `cmdDemande` / `loadPassages` dans le script.
