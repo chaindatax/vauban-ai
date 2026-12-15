@@ -3,7 +3,7 @@
 Le skill tient en deux parties :
 
 1. **Les instructions** : [`.claude/skills/demande-passage/SKILL.md`](../.claude/skills/demande-passage/SKILL.md). Elles disent à l'agent quand agir, quelles infos demander et qu'il faut une confirmation avant tout envoi. Le fichier suit le format ouvert *Agent Skills* : un dossier contenant un `SKILL.md` avec un en-tête `name` / `description`.
-2. **L'outil** : [`scripts/demande-passage.cjs`](../scripts/demande-passage.cjs), un script Node.js + Playwright qui pilote un vrai navigateur sur le site du port.
+2. **L'outil** : [`scripts/demande-passage.cjs`](../scripts/demande-passage.cjs), un script Node.js + Playwright qui pilote un vrai navigateur sur le site du port. Les commandes `conditions` et `prochains` (conditions du SAS Quinette, lues dans le calendrier des passages) n'utilisent pas de navigateur : Node.js 18+ et l'accès à `www.lehavreplaisance.com` suffisent.
 
 L'agent doit donc pouvoir **lancer une commande** (Node.js) et **accéder à internet**, au minimum à `www.lehavreplaisance.com` et `cdn.jsdelivr.net`. Ce dernier sert la bibliothèque de validation du formulaire ; sans elle, le formulaire ne fonctionne pas.
 

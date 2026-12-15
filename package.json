@@ -4,7 +4,9 @@
   "description": "Automatisation des demandes de passage Le Havre Plaisance",
   "scripts": {
     "passages": "node scripts/demande-passage.cjs passages",
-    "demande": "node scripts/demande-passage.cjs demande"
+    "demande": "node scripts/demande-passage.cjs demande",
+    "conditions": "node scripts/demande-passage.cjs conditions",
+    "prochains": "node scripts/demande-passage.cjs prochains"
   },
   "devDependencies": {
     "playwright": "^1.50.0"

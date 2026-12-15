@@ -25,6 +25,14 @@ L'agent liste les créneaux proposés par le site, remplit le formulaire, montre
 
 > Compare les créneaux matin et soir du 20 juin pour sortir de Vauban.
 
+### Conditions de passage du SAS Quinette (sassement, portes ouvertes, fort courant)
+
+> Comment se passe le SAS Quinette samedi pour sortir de Vauban : sassement, portes ouvertes ou fort courant ?
+
+> Quels sont les passages en portes ouvertes les plus proches du 15 janvier pour rentrer à Vauban ?
+
+> Je veux éviter le fort courant : quels sont les prochains passages en sassement après le 20 décembre en sortie ?
+
 ### Aller-retour et plusieurs mouvements
 
 > Je sors de Vauban samedi matin et je rentre dimanche soir : prépare les deux demandes.
@@ -61,7 +69,14 @@ node scripts/demande-passage.cjs destinations
 node scripts/demande-passage.cjs passages --destination 2 --date 2026-06-12
 node scripts/demande-passage.cjs demande  --destination 2 --date 2026-06-12 --creneau soir            # simulation
 node scripts/demande-passage.cjs demande  --destination 2 --date 2026-06-12 --creneau soir --envoyer  # envoi réel
+
+# Conditions du SAS Quinette (calendrier des passages, sans navigateur)
+node scripts/demande-passage.cjs conditions --date 2027-01-09 --destination 6
+node scripts/demande-passage.cjs conditions --date 2027-01-08 --au 2027-01-11 --sens entree
+node scripts/demande-passage.cjs prochains --condition fort-courant --date 2026-12-20 --sens sortie --nombre 3
 ```
+
+`--condition` : `sassement`, `portes-ouvertes` (ou `normal`), `fort-courant`. Filtrer par `--destination <1-6>` ou `--sens entree|sortie`.
 
 | `--destination` | Trajet |
 |---|---|
