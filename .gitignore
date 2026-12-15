@@ -4,3 +4,4 @@ data/bateaux/
 data/historique.jsonl
 data/captures/
 node_modules/
+.idea/
