@@ -4,13 +4,18 @@
  * https://www.lehavreplaisance.com/demande-de-passage/
  *
  * Commandes :
- *   passages  --destination <1-6> --date <AAAA-MM-JJ> [--periode matin|soir]
+ *   passages  --destination <1-6> --date <AAAA-MM-JJ> [--periode matin|soir] [--navigateur]
  *       Liste les créneaux proposés par le site (aucun envoi).
  *
  *   demande   --destination <1-6> --date <AAAA-MM-JJ> --creneau <matin|soir|N>
- *             [--commentaire "..."] [--bateau bateaux/autre.json] [--envoyer]
- *       Remplit le formulaire. Sans --envoyer : simulation (capture d'écran, rien n'est envoyé).
- *       Avec --envoyer : clique sur « Envoyer » et journalise dans historique.jsonl (dossier des données).
+ *             [--commentaire "..."] [--bateau bateaux/autre.json]
+ *             [--nom ... --immatriculation ... --longueur ... --type ... --email ... --telephone ...]
+ *             [--envoyer] [--navigateur]
+ *       Prépare la demande. Sans --envoyer : simulation (résumé + champs qui seraient envoyés, rien n'est envoyé).
+ *       Avec --envoyer : envoie le formulaire et journalise dans historique.jsonl (dossier des données).
+ *
+ *   Par défaut, passages et demande font de simples requêtes HTTP, comme la page du site.
+ *   --navigateur : ancienne méthode, pilote Chromium (Playwright, voir « installer »), avec captures d'écran.
  *
  *   conditions --date <AAAA-MM-JJ> [--au <AAAA-MM-JJ>] [--destination <1-6> | --sens entree|sortie] [--detail]
  *       Conditions de passage du SAS Quinette (sassement, portes ouvertes, fort courant)
@@ -28,10 +33,11 @@
  *       Indique le dossier des données utilisateur (bateau, historique, captures) et ce qu'il contient.
  *
  *   installer
- *       Installe Playwright + Chromium dans le dossier des données (nécessaire pour passages / demande
- *       quand le script est utilisé hors du dépôt, par exemple installé comme plugin).
+ *       Installe Playwright + Chromium dans le dossier des données. Seulement utile pour --navigateur
+ *       quand le script est utilisé hors du dépôt (par exemple installé comme plugin).
  *
  * Données utilisateur : ~/.vauban-ai/ (ou $VAUBAN_AI_HOME), hors du code, pour survivre aux mises à jour.
+ * Dépendances : aucune (Node.js 18+), sauf Playwright pour --navigateur.
  * Sortie : JSON sur stdout (pour être lu par Claude ou un autre outil).
  */
 'use strict';
@@ -130,7 +136,7 @@ function parseDestination(v) {
 function loadPlaywright() {
   try { return require('playwright'); } catch (e) { /* essai suivant */ }
   try { return createRequire(path.join(DATA_DIR, 'package.json'))('playwright'); } catch (e) { /* absent */ }
-  fail('Playwright est introuvable : lancer la commande « installer » une fois (télécharge Playwright et Chromium, ~150 Mo)', {
+  fail('Playwright est introuvable (nécessaire pour --navigateur seulement) : lancer la commande « installer » une fois (télécharge Playwright et Chromium, ~150 Mo), ou réessayer sans --navigateur', {
     commande: `node "${__filename}" installer`, dossier_donnees: DATA_DIR,
   });
 }
@@ -148,6 +154,68 @@ async function openForm() {
   return { browser, page };
 }
 
+/* ---------- Requêtes HTTP vers le site (sans navigateur) ---------- */
+
+const URL_ENVOI = process.env.VAUBAN_AI_URL_ENVOI || 'https://www.lehavreplaisance.com/wp-admin/admin-post.php'; // surcharge réservée aux tests
+const USER_AGENT = 'Mozilla/5.0 (compatible; vauban-ai)';
+const TIMEOUT_MS = 20000;
+
+const decodeHtml = t => String(t)
+  .replace(/&#0*39;|&apos;|&#x27;/gi, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+  .replace(/&amp;/g, '&');
+const texte = html => decodeHtml(String(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<svg[\s\S]*?<\/svg>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+/** Condition du SAS Quinette d'après le libellé d'un créneau (« L'Écluse Quinette en sassement à 09:50… »). */
+function conditionDepuisDetails(details) {
+  const q = details.find(d => /quinette/i.test(d));
+  if (!q) return null;
+  if (/fort courant/i.test(q)) return 'fort-courant';
+  if (/portes? ouvertes?/i.test(q)) return 'portes-ouvertes';
+  if (/sassement/i.test(q)) return 'sassement';
+  return null;
+}
+
+/** Analyse la liste de créneaux renvoyée par le site (template site/request/response/passages). */
+function parseCreneaux(html) {
+  return String(html).split(/class="lhp-passage-container\b/).slice(1).map(card => {
+    const spans = [...card.matchAll(/<span class="uk-text-[^"]*"[^>]*>([^<]*)<\/span>/g)].map(m => texte(m[1]));
+    const details = [...card.matchAll(/<p[^>]*>\s*<span>([\s\S]*?)<\/span>\s*<\/p>/g)].map(m => texte(m[1]));
+    const sel = /data-timetable="([^"]*)"\s+data-item="([^"]*)"/.exec(card) || [];
+    return {
+      jour: spans[0] || null,
+      periode: spans[1] || null,
+      details,
+      condition_quinette: conditionDepuisDetails(details),
+      timetable: sel[1] || null,
+      item: sel[2] || null,
+    };
+  });
+}
+
+/** Créneaux proposés par le formulaire pour un trajet et une date (même requête que la page). */
+async function fetchCreneaux(destination, date, periode) {
+  const body = new URLSearchParams({
+    action: 'lhplaisance_get_passages',
+    'data[action]': 'get',
+    'data[type]': 'timetablePassage',
+    'data[origin]': ORIGIN,
+    'data[template]': 'site/request/response/passages',
+    'data[query][core][date][type]': 'date',
+    'data[query][core][date][value]': `${date.iso.slice(0, 4)}-${date.month}-${date.day}`,
+    'data[query][core][destinationId]': destination,
+    'data[query][core][periodId]': periode || '',
+  });
+  const res = await fetch(URL_AJAX, {
+    method: 'POST', body, signal: AbortSignal.timeout(TIMEOUT_MS),
+    headers: { 'User-Agent': USER_AGENT, 'X-Requested-With': 'XMLHttpRequest', Referer: URL_FORM, Origin: ORIGIN },
+  });
+  if (!res.ok) throw new Error(`Liste des créneaux indisponible (HTTP ${res.status})`);
+  return parseCreneaux(await res.text());
+}
+
+/* ---------- Mode navigateur (--navigateur), en secours ---------- */
+
 /** Sélectionne trajet + date (+ période) puis attend la liste des créneaux renvoyée par le site. */
 async function loadPassages(page, destination, date, periode) {
   const form = page.locator('form.lhp-request-form');
@@ -161,7 +229,7 @@ async function loadPassages(page, destination, date, periode) {
   }
   await page.waitForTimeout(300);
 
-  return form.locator('.lhp-passage-container').evaluateAll(cards => cards.map(c => {
+  const cards = await form.locator('.lhp-passage-container').evaluateAll(cs => cs.map(c => {
     const btn = c.querySelector('.lhp-passage-selection');
     const spans = c.querySelectorAll(':scope > span');
     return {
@@ -172,7 +240,10 @@ async function loadPassages(page, destination, date, periode) {
       item: btn?.dataset.item || null,
     };
   }));
+  return cards.map(({ timetable, item, ...c }) => ({ ...c, condition_quinette: conditionDepuisDetails(c.details), timetable, item }));
 }
+
+/* ---------- Commandes passages / demande ---------- */
 
 async function cmdPassages(opts) {
   const destination = parseDestination(opts.destination);
@@ -180,29 +251,159 @@ async function cmdPassages(opts) {
   const periode = opts.periode ? PERIODES[String(opts.periode).toLowerCase()] : null;
   if (opts.periode && !periode) fail('Période attendue : matin ou soir', { recu: opts.periode });
 
-  const { browser, page } = await openForm();
-  try {
-    const passages = await loadPassages(page, destination, date, periode);
-    console.log(JSON.stringify({ ok: true, destination: DESTINATIONS[destination], date: date.iso, passages }, null, 2));
-  } finally { await browser.close(); }
+  let passages;
+  if (opts.navigateur === true) {
+    const { browser, page } = await openForm();
+    try { passages = await loadPassages(page, destination, date, periode); } finally { await browser.close(); }
+  } else {
+    passages = await fetchCreneaux(destination, date, periode);
+  }
+  console.log(JSON.stringify({ ok: true, destination: DESTINATIONS[destination], date: date.iso, passages }, null, 2));
 }
 
-function loadBateau(file) {
-  const p = path.resolve(DATA_DIR, file || 'bateau.json');
-  if (!fs.existsSync(p)) fail(`Fichier bateau introuvable : ${p}`, { exemple: EXEMPLE_BATEAU, dossier_donnees: DATA_DIR });
-  const b = JSON.parse(fs.readFileSync(p, 'utf8'));
+const CHAMPS_BATEAU = ['nom', 'immatriculation', 'longueur', 'type', 'email', 'telephone', 'commentaire'];
+
+/**
+ * Bateau : fichier (bateau.json du dossier des données, ou --bateau) et/ou options
+ * --nom --immatriculation --longueur --type --email --telephone (prioritaires).
+ * Les options permettent de travailler sans fichier (bac à sable de Claude.ai, par exemple).
+ */
+function loadBateau(opts) {
+  const options = Object.fromEntries(CHAMPS_BATEAU.filter(k => k !== 'commentaire' && typeof opts[k] === 'string').map(k => [k, opts[k]]));
+  const p = path.resolve(DATA_DIR, typeof opts.bateau === 'string' ? opts.bateau : 'bateau.json');
+  let b = {};
+  if (fs.existsSync(p)) b = JSON.parse(fs.readFileSync(p, 'utf8'));
+  else if (!Object.keys(options).length || typeof opts.bateau === 'string') {
+    fail(`Fichier bateau introuvable : ${p}`, {
+      exemple: EXEMPLE_BATEAU, dossier_donnees: DATA_DIR,
+      alternative: 'passer --nom --longueur --type --email --telephone [--immatriculation]',
+    });
+  }
+  b = { ...b, ...options };
   const missing = ['nom', 'longueur', 'type', 'email', 'telephone'].filter(k => !b[k]);
-  if (missing.length) fail('Champs manquants dans le fichier bateau', { manquants: missing, fichier: p });
+  if (missing.length) fail('Informations du bateau manquantes', { manquants: missing, fichier: fs.existsSync(p) ? p : null });
+  const longueur = String(b.longueur).replace(',', '.').replace(/\s*m$/i, '');
+  if (!/^\d+(\.\d+)?$/.test(longueur)) fail('longueur attendue en mètres (ex. 9.5)', { recu: b.longueur });
   const type = TYPES[String(b.type).toLowerCase().replace(/[\s-]/g, '').replace('bateauàmoteur', 'moteur')];
   if (!type) fail('type attendu : voilier, moteur ou multicoque', { recu: b.type });
-  return { ...b, typeValue: type };
+  return { ...b, longueur, typeValue: type };
 }
 
+/** Champs envoyés par le formulaire, dans l'ordre et au format du navigateur. */
+function champsFormulaire(bateau, commentaire, destination, date, choix) {
+  return [
+    ['action', 'submit_passage_request'],
+    ['lhp-request-ship-name', String(bateau.nom)],
+    ['lhp-request-license', String(bateau.immatriculation || '')],
+    ['lhp-request-ship-length', String(bateau.longueur)],
+    ['lhp-request-ship-type', bateau.typeValue],
+    ['lhp-request-user-email', String(bateau.email)],
+    ['lhp-request-user-phone', String(bateau.telephone)],
+    ['lhp-request-comment', commentaire],
+    ['lhp-request-destination', destination],
+    ['lhp-request-date-month', date.month],
+    ['lhp-request-date-day', date.day],
+    ['lhp-request-period', ''],
+    ['lhp-request-passage-timetable', String(choix.timetable)],
+    ['lhp-request-passage-item', String(choix.item)],
+    ['request_validation', 'true'],
+  ];
+}
+
+function choisirCreneau(passages, creneau, destination, date) {
+  if (!passages.length) fail('Aucun passage proposé par le site pour ce trajet et cette date', { destination: DESTINATIONS[destination], date: date.iso });
+  const choix = PERIODES[creneau]
+    ? passages.find(p => (p.periode || '').toLowerCase() === creneau)
+    : passages.find(p => p.item === creneau);
+  if (!choix) fail('Créneau demandé non disponible', { demande: creneau, disponibles: passages });
+  if (!choix.timetable || !choix.item) fail("Le créneau n'a pas d'identifiant (timetable / item) : le site a peut-être changé", { creneau: choix });
+  return choix;
+}
+
+function journaliser(result) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(HISTORIQUE, JSON.stringify(result) + '\n');
+  } catch (e) { result.historique_erreur = e.message; }
+}
+
+/** Cookies renvoyés par une réponse, au format de l'en-tête Cookie. */
+const cookiesDe = res => (res.headers.getSetCookie?.() || []).map(c => c.split(';')[0]).join('; ');
+
 async function cmdDemande(opts) {
+  if (opts.navigateur === true) return cmdDemandeNavigateur(opts);
   const destination = parseDestination(opts.destination);
   const date = parseDate(opts.date);
-  const bateau = loadBateau(opts.bateau);
-  if (!opts.creneau) fail('--creneau requis : matin, soir, ou le numéro (item) donné par « passages »');
+  const bateau = loadBateau(opts);
+  if (!opts.creneau || opts.creneau === true) fail('--creneau requis : matin, soir, ou le numéro (item) donné par « passages »');
+  const creneau = String(opts.creneau).toLowerCase();
+  const envoyer = opts.envoyer === true;
+  const commentaire = opts.commentaire && opts.commentaire !== true ? String(opts.commentaire) : (bateau.commentaire || '');
+
+  const choix = choisirCreneau(await fetchCreneaux(destination, date, null), creneau, destination, date);
+  const champs = champsFormulaire(bateau, commentaire, destination, date, choix);
+  const resume = {
+    bateau: { nom: bateau.nom, immatriculation: bateau.immatriculation || null, longueur: bateau.longueur, type: bateau.type },
+    contact: { email: bateau.email, telephone: bateau.telephone },
+    destination: DESTINATIONS[destination],
+    date: date.iso,
+    passage: choix,
+    commentaire,
+  };
+
+  if (!envoyer) {
+    console.log(JSON.stringify({ ok: true, mode: 'simulation', envoye: false, resume, champs_envoyes: Object.fromEntries(champs) }, null, 2));
+    return;
+  }
+
+  // 1. Ouvrir la page du formulaire comme un visiteur (cookies de session éventuels).
+  const page = await fetch(URL_FORM, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!page.ok) fail(`Page du formulaire indisponible (HTTP ${page.status}) : rien n'a été envoyé`);
+  const formHtml = await page.text();
+  if (!/name="action" value="submit_passage_request"/.test(formHtml)) fail("Le formulaire du site a changé : rien n'a été envoyé. Réessayer avec --navigateur ou mettre à jour le script.");
+  const cookie = cookiesDe(page);
+
+  // 2. Envoyer le formulaire (même requête que le bouton « Envoyer »).
+  const res = await fetch(URL_ENVOI, {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
+    body: new URLSearchParams(champs),
+    headers: {
+      'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'fr-FR,fr;q=0.9',
+      Origin: ORIGIN, Referer: URL_FORM, ...(cookie ? { Cookie: cookie } : {}),
+    },
+  });
+  const location = res.headers.get('location');
+  let urlFinale = URL_ENVOI, html = await res.text().catch(() => '');
+  if (res.status >= 300 && res.status < 400 && location) {
+    urlFinale = new URL(location, URL_ENVOI).href;
+    const suite = await fetch(urlFinale, { headers: { 'User-Agent': USER_AGENT, ...(cookie ? { Cookie: cookie } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null);
+    html = suite ? await suite.text().catch(() => '') : '';
+  }
+  const main = /<main[\s\S]*?<\/main>/i.exec(html);
+  const message = texte(main ? main[0] : html).slice(0, 600);
+  const reponseVide = !location && message.replace(/^0$/, '').length === 0;
+
+  const result = {
+    ok: res.status < 400 && !reponseVide,
+    mode: 'envoi', methode: 'http', envoye: true, resume,
+    http_status: res.status, redirection: location ? urlFinale : null, url_apres_envoi: urlFinale,
+    message_site: message,
+    a_verifier: "Confirmer la prise en compte par l'email ou l'appel de la capitainerie.",
+    horodatage: new Date().toISOString(),
+  };
+  if (reponseVide) result.erreur = "Le site a répondu sans contenu : la demande n'a probablement pas été prise en compte.";
+  journaliser(result);
+  console.log(JSON.stringify(result, null, 2));
+  if (!result.ok) process.exit(1);
+}
+
+/** Ancienne méthode : remplit le formulaire dans Chromium (Playwright). Captures d'écran dans le dossier des données. */
+async function cmdDemandeNavigateur(opts) {
+  const destination = parseDestination(opts.destination);
+  const date = parseDate(opts.date);
+  const bateau = loadBateau(opts);
+  if (!opts.creneau || opts.creneau === true) fail('--creneau requis : matin, soir, ou le numéro (item) donné par « passages »');
   const creneau = String(opts.creneau).toLowerCase();
   const envoyer = opts.envoyer === true;
 
@@ -218,13 +419,7 @@ async function cmdDemande(opts) {
     const commentaire = opts.commentaire && opts.commentaire !== true ? String(opts.commentaire) : (bateau.commentaire || '');
     await form.locator('[name="lhp-request-comment"]').fill(commentaire);
 
-    const passages = await loadPassages(page, destination, date, null);
-    if (!passages.length) fail('Aucun passage proposé par le site pour ce trajet et cette date', { destination: DESTINATIONS[destination], date: date.iso });
-
-    let choix;
-    if (PERIODES[creneau]) choix = passages.find(p => (p.periode || '').toLowerCase() === creneau);
-    else choix = passages.find(p => p.item === creneau);
-    if (!choix) fail('Créneau demandé non disponible', { demande: creneau, disponibles: passages });
+    const choix = choisirCreneau(await loadPassages(page, destination, date, null), creneau, destination, date);
 
     await form.locator(`.lhp-passage-selection[data-timetable="${choix.timetable}"][data-item="${choix.item}"]`).click();
     const valid = await form.locator('#lhp-request-passage-validation').inputValue();
@@ -245,7 +440,7 @@ async function cmdDemande(opts) {
     };
 
     if (!envoyer) {
-      console.log(JSON.stringify({ ok: true, mode: 'simulation', envoye: false, resume, capture }, null, 2));
+      console.log(JSON.stringify({ ok: true, mode: 'simulation', methode: 'navigateur', envoye: false, resume, capture }, null, 2));
       return;
     }
 
@@ -261,12 +456,11 @@ async function cmdDemande(opts) {
 
     const result = {
       ok: !!nav && errors.length === 0,
-      mode: 'envoi', envoye: !!nav, resume, url_apres_envoi: finalUrl,
+      mode: 'envoi', methode: 'navigateur', envoye: !!nav, resume, url_apres_envoi: finalUrl,
       message_site: message, erreurs_formulaire: errors, captures: [capture, captureApres],
       horodatage: new Date().toISOString(),
     };
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.appendFileSync(HISTORIQUE, JSON.stringify(result) + '\n');
+    journaliser(result);
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exit(1);
   } finally { await browser.close(); }

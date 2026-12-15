@@ -10,20 +10,19 @@ Le skill est un dossier autonome, [`plugins/demande-passage/skills/demande-passa
 
 Ce dossier est empaqueté en **plugin Claude Code** (`plugins/demande-passage/`), publié par le catalogue de plugins de ce dépôt (`.claude-plugin/marketplace.json`). Le même dossier sert tel quel pour les autres agents.
 
-**Données de l'utilisateur** : `~/.vauban-ai/` (ou le dossier indiqué par la variable `VAUBAN_AI_HOME`). On y trouve `bateau.json`, `bateaux/`, `historique.jsonl` et `captures/`. Elles ne sont jamais dans le dossier du skill. Une mise à jour ou une réinstallation ne les touche donc pas, et plusieurs agents peuvent les partager.
+**Données de l'utilisateur** : `~/.vauban-ai/` (ou le dossier indiqué par la variable `VAUBAN_AI_HOME`). On y trouve `bateau.json`, `bateaux/` et `historique.jsonl`. Elles ne sont jamais dans le dossier du skill. Une mise à jour ou une réinstallation ne les touche donc pas, et plusieurs agents peuvent les partager. Là où il n'y a pas de dossier durable (bac à sable de Claude.ai), les infos du bateau sont passées en options.
 
-**Ce dont l'agent a besoin :**
-- **Node.js 18+**, la possibilité de **lancer une commande** et un **accès à internet** : `www.lehavreplaisance.com`, et `cdn.jsdelivr.net` pour la demande de passage, dont le formulaire charge sa bibliothèque de validation depuis ce site.
-- `conditions` et `prochains` (calendrier, conditions du SAS Quinette) n'ont besoin de rien d'autre.
-- `passages` et `demande` pilotent un navigateur (Playwright + Chromium, environ 150 Mo). Hors d'un clone du dépôt, la commande `installer` les installe une fois dans `~/.vauban-ai/`. L'agent la propose quand elle manque.
+**Ce dont l'agent a besoin :** **Node.js 18+**, la possibilité de **lancer une commande**, et l'accès à **`www.lehavreplaisance.com`** (ce nom exact). Rien d'autre : le script fait les mêmes requêtes HTTP que les pages du site, sans navigateur ni dépendance.
+
+Un mode de secours, `--navigateur`, remplit le formulaire dans Chromium. Il demande en plus Playwright (environ 150 Mo, commande `installer`) et l'accès à `cdn.jsdelivr.net`. Il ne sert que si la méthode HTTP échoue.
 
 | Agent | Méthode | Niveau |
 |---|---|---|
 | Claude Code (terminal, desktop, IDE) | Plugin, depuis le catalogue `chaindatax/vauban-ai` | ✅ Recommandé |
 | Claude Code sur le web | Plugin ou dépôt, avec un environnement qui autorise le site du port | ✅ |
-| Claude.ai / Claude Desktop (chat) | Import du dossier du skill en ZIP | ⚠️ Dépend de l'accès réseau du bac à sable |
+| Claude.ai, Claude Desktop, **Claude iPhone / iPad / Android** | Import du dossier du skill en ZIP + domaine autorisé | ✅ Testé sur iPhone |
 | OpenAI Codex (CLI / IDE) | Dossier du skill ou `AGENTS.md` | ✅ Avec accès réseau |
-| ChatGPT (chat, mode agent) | Instructions seules ; le navigateur de ChatGPT remplit le formulaire | ⚠️ Pas de script, moins fiable |
+| ChatGPT (chat, mode agent) | Instructions seules ; le navigateur de ChatGPT remplit le formulaire | ⚠️ Pas de script (pas d'internet dans son bac à sable), moins fiable |
 | Cursor, Copilot, Gemini CLI, autres | `AGENTS.md` ou dossier du skill | ✅ Si l'agent a un terminal |
 
 ---
@@ -46,7 +45,7 @@ claude plugin marketplace add chaindatax/vauban-ai
 claude plugin install demande-passage@vauban-ai            # --scope project pour le partager dans un dépôt d'équipe
 ```
 
-Ensuite, dans n'importe quel dossier : « Quelles sont les conditions du sas samedi pour sortir de Vauban ? ». Au premier usage, l'agent demande les informations du bateau et crée `~/.vauban-ai/bateau.json`. À la première demande de passage, il propose d'installer Playwright.
+Ensuite, dans n'importe quel dossier : « Quelles sont les conditions du sas samedi pour sortir de Vauban ? ». Au premier usage, l'agent demande les informations du bateau et crée `~/.vauban-ai/bateau.json`. Rien d'autre à installer.
 
 - Mise à jour : `/plugin marketplace update vauban-ai`, ou `claude plugin update demande-passage@vauban-ai`.
 - Désinstallation : `claude plugin uninstall demande-passage@vauban-ai`. `~/.vauban-ai/` est conservé ; le supprimer à la main si besoin.
@@ -56,9 +55,10 @@ Ensuite, dans n'importe quel dossier : « Quelles sont les conditions du sas sam
 
 ```bash
 git clone https://github.com/chaindatax/vauban-ai.git && cd vauban-ai
-npm install && npx playwright install chromium
 claude
 ```
+
+`npm install && npx playwright install chromium` n'est utile que pour tester le mode `--navigateur`.
 
 Le skill est chargé comme skill de projet : `.claude/skills/demande-passage` est un lien vers le dossier du plugin. Sous Windows, il faut que git crée les liens symboliques (`git config core.symlinks true`). Pour tester le plugin tel qu'il sera installé : `claude --plugin-dir ./plugins/demande-passage`, puis `/reload-plugins` après une modification. Avant de publier : `claude plugin validate .` et `claude plugin validate ./plugins/demande-passage`.
 
@@ -68,14 +68,29 @@ Le skill est chargé comme skill de projet : `.claude/skills/demande-passage` es
 
 L'environnement cloud doit autoriser `www.lehavreplaisance.com`, `lehavreplaisance.com` et `cdn.jsdelivr.net` dans son accès réseau. Un environnement « vauban-ai » configuré ainsi existe déjà : le sélectionner au lancement d'une session sur ce dépôt.
 
-## Claude.ai / Claude Desktop (chat)
+## Claude.ai, Claude Desktop, Claude mobile (iPhone, iPad, Android)
 
-1. Créer le ZIP du dossier du skill, qui contient déjà le script :
+Le skill tourne dans le bac à sable d'exécution de code de Claude, sur les serveurs d'Anthropic : il marche donc aussi depuis l'application mobile. Testé le 15/12/2026 depuis un iPhone : Node.js 22 présent, requêtes vers le site du port en 200.
+
+1. **Créer le ZIP** du dossier du skill (il contient déjà le script) :
    ```bash
    cd plugins/demande-passage/skills && zip -r demande-passage.zip demande-passage
    ```
-2. Dans Claude : **Paramètres → Capacités** (ou **Skills**, selon la version). Activer l'exécution de code, puis **Importer un skill** et choisir le ZIP.
-3. **Limite** : le code tourne dans un bac à sable dont l'accès internet est restreint. Sur un compte d'organisation, un administrateur peut autoriser des domaines supplémentaires ; sinon, le script ne joint pas le site. Le navigateur (Playwright) n'est en général pas disponible dans ce bac à sable : `conditions` et `prochains` sont les commandes les plus susceptibles d'y marcher. Pour les demandes de passage, utiliser Claude Code, ou Claude Desktop avec l'extension **Claude in Chrome** : Claude remplit alors le formulaire dans ton propre navigateur en suivant les instructions du `SKILL.md`.
+2. **Activer l'exécution de code** : sur claude.ai, **Paramètres → Capacités**.
+3. **Autoriser le site du port** dans l'accès réseau du bac à sable (même page, ou réglage de l'administrateur sur un compte d'organisation) : ajouter **`www.lehavreplaisance.com`** à la liste des domaines autorisés.
+   - Le nom exact compte : avec `lehavreplaisance.com` seul, le bac à sable répond 403.
+   - Éviter l'option « tous les domaines » : une liste courte limite ce qu'une page piégée pourrait faire faire à Claude.
+4. **Importer le skill** : **Paramètres → Capacités** (ou **Skills**, selon la version) → **Importer un skill** → le ZIP. Il est ensuite disponible sur tous tes appareils.
+5. **Renseigner le bateau** : le bac à sable n'a pas de dossier durable. Créer un **Projet** (par exemple « Bateau ») et mettre dans ses instructions :
+   ```
+   Mon bateau pour les demandes de passage Le Havre Plaisance :
+   nom « Mon Bateau », immatriculation LH 123456, longueur 9,5 m, voilier,
+   email moi@example.com, téléphone 06 00 00 00 00.
+   ```
+   Le skill passe ces informations au script en options. On peut aussi les donner dans la conversation, ou les confier à la mémoire de Claude.
+6. **Utiliser** depuis le téléphone, dans ce projet : « Quelles sont les conditions du sas samedi pour sortir de Vauban ? », puis « Fais la demande pour le soir ». Claude montre le résumé et attend ta confirmation avant d'envoyer.
+
+**Limites** : pas d'historique d'une conversation à l'autre (Claude te demande si la demande a déjà été faite), et pas de mode `--navigateur` dans le bac à sable.
 
 ## OpenAI Codex (CLI, extension IDE)
 
@@ -88,10 +103,10 @@ Codex tourne par défaut dans un bac à sable sans réseau. Il faut l'autoriser 
 
 ## ChatGPT (chat)
 
-ChatGPT ne lance pas de script local sur ton ordinateur. Deux possibilités :
+L'environnement de code de ChatGPT n'a pas accès à internet : le script ne peut pas y joindre le site du port. Deux possibilités :
 
 - **Mode agent** (navigateur intégré de ChatGPT) : créer un **Projet** ou un **GPT personnalisé** et coller dans ses instructions le contenu du `SKILL.md`, **sans** les commandes du script. Ajouter : « Utilise ton navigateur pour remplir https://www.lehavreplaisance.com/demande-de-passage/ et lire https://www.lehavreplaisance.com/calendrier-des-passages/ ; montre-moi un récapitulatif et attends ma confirmation avant de cliquer sur Envoyer ». Renseigner les infos du bateau dans les instructions ou la mémoire. C'est plus lent et moins fiable que le script, mais il n'y a rien à installer.
-- **Connecteur (serveur MCP)** : prévu dans une étape ultérieure. Il faudra exposer les commandes du script comme outils MCP sur un serveur hébergé.
+- **Connecteur (serveur MCP)** : piste pour plus tard. Les commandes du script seraient exposées comme outils MCP sur un serveur hébergé (une petite fonction serverless suffit, puisqu'il n'y a plus de navigateur).
 
 ## Autres agents (Cursor, GitHub Copilot, Gemini CLI, Windsurf, Cline…)
 
@@ -106,4 +121,4 @@ Tout agent capable d'ouvrir un terminal fonctionne de la même façon :
 - `~/.vauban-ai/bateau.json` contient ton email et ton téléphone. Ne le colle pas dans un prompt public et ne le copie pas dans un dépôt.
 - L'agent ne doit **jamais** utiliser `--envoyer` sans ta confirmation explicite. Cette règle figure dans le skill ; si tu adaptes les instructions pour un autre agent, garde-la.
 - Une demande par mouvement. Pas d'envoi en boucle : c'est le formulaire public du port.
-- Si le site change (champs renommés, nouvelle protection anti-spam), le script échoue proprement avec un message d'erreur ; il faut alors mettre à jour les sélecteurs dans `scripts/demande-passage.cjs`.
+- Si le site change (champs renommés, nouvelle protection anti-spam), le script échoue proprement avec un message d'erreur, avant tout envoi si le formulaire n'a plus la forme attendue. Il faut alors mettre à jour `scripts/demande-passage.cjs` ; en attendant, `--navigateur` peut dépanner sur un ordinateur.

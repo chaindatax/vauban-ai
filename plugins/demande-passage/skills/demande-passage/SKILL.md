@@ -13,7 +13,11 @@ node "${CLAUDE_SKILL_DIR}/scripts/demande-passage.cjs" <commande> [options]
 
 `${CLAUDE_SKILL_DIR}` est le dossier qui contient ce `SKILL.md`. Si ton agent ne remplace pas cette variable (agents autres que Claude Code), utilise le chemin absolu de ce dossier.
 
-**Données de l'utilisateur** (bateau, historique, captures) : dans `~/.vauban-ai/` (ou `$VAUBAN_AI_HOME`), jamais dans le dossier du skill. La commande `donnees` donne les chemins exacts et dit si Playwright est installé.
+Le script ne demande que **Node.js 18+** et l'accès à `www.lehavreplaisance.com` : il fait les mêmes requêtes HTTP que les pages du site, sans navigateur.
+
+**Données de l'utilisateur** (bateau, historique) : dans `~/.vauban-ai/` (ou `$VAUBAN_AI_HOME`), jamais dans le dossier du skill. La commande `donnees` donne les chemins exacts.
+
+**Bac à sable sans dossier durable** (Claude.ai, Claude Desktop, Claude mobile) : `~/.vauban-ai/` est vide à chaque conversation. Prendre les informations du bateau dans les instructions du projet, la mémoire ou la conversation, et les passer en options à `demande` : `--nom "…" --immatriculation "…" --longueur 9.5 --type voilier --email … --telephone "…"`. Ne pas créer de fichier. L'historique ne survit pas à la conversation : pour éviter un doublon, demander à l'utilisateur s'il a déjà fait la demande.
 
 ## Trajets (`--destination`)
 
@@ -31,20 +35,20 @@ node "${CLAUDE_SKILL_DIR}/scripts/demande-passage.cjs" <commande> [options]
 
 ## Déroulé
 
-1. **Bateau** : lancer la commande `donnees` et lire le fichier indiqué par `bateau`. S'il est `null`, demander à l'utilisateur nom, immatriculation, longueur (m), type (voilier / moteur / multicoque), email, téléphone, et créer `~/.vauban-ai/bateau.json` sur le modèle de `exemple_bateau`. Ce sont des données personnelles : ne pas les copier ailleurs.
+1. **Bateau** : lancer la commande `donnees` et lire le fichier indiqué par `bateau`. S'il est `null` : en bac à sable, utiliser les options (voir plus haut) ; sinon, demander à l'utilisateur nom, immatriculation, longueur (m), type (voilier / moteur / multicoque), email, téléphone, et créer `~/.vauban-ai/bateau.json` sur le modèle de `exemple_bateau`. Ce sont des données personnelles : ne pas les copier ailleurs. Les options sont prioritaires sur le fichier (utile pour corriger un champ ponctuellement).
 2. **Mouvement** : déterminer trajet, date (AAAA-MM-JJ, résoudre « demain », « samedi »… à partir de la date du jour) et créneau souhaité (matin / soir). Le site n'accepte que des dates dans les 12 mois à venir.
 3. **Créneaux disponibles** :
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/demande-passage.cjs" passages --destination 2 --date 2026-06-12
    ```
-   Présenter les créneaux (période + heures des ouvrages). Si aucun, le dire et proposer un autre jour.
+   Présenter les créneaux (période + heures des ouvrages + `condition_quinette` : sassement, portes ouvertes ou fort courant). Si aucun, le dire et proposer un autre jour.
 4. **Simulation** (rien n'est envoyé) :
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/demande-passage.cjs" demande --destination 2 --date 2026-06-12 --creneau soir [--commentaire "..."]
    ```
-   `--creneau` accepte `matin`, `soir` ou le numéro `item` renvoyé par `passages`. Montrer le résumé et la capture (`capture`) à l'utilisateur.
+   `--creneau` accepte `matin`, `soir` ou le numéro `item` renvoyé par `passages`. Montrer le résumé à l'utilisateur : bateau, contact, trajet, date, horaires et condition du créneau, commentaire. `champs_envoyes` liste exactement ce qui partira.
 5. **Confirmation explicite obligatoire** : n'envoyer qu'après un « oui / envoie » de l'utilisateur sur ce résumé précis. Puis relancer la même commande avec `--envoyer`.
-6. **Compte rendu** : rapporter `ok`, `message_site` et `url_apres_envoi`. Si `ok` est `false`, montrer `erreurs_formulaire` et la capture après envoi ; ne pas renvoyer automatiquement (risque de doublon). Chaque envoi est journalisé dans `historique.jsonl` (dossier des données) : le consulter avant d'envoyer pour éviter une demande en double.
+6. **Compte rendu** : rapporter `ok`, `http_status`, `message_site` et `url_apres_envoi`, et rappeler `a_verifier` (la capitainerie confirme par email ou téléphone). Si `ok` est `false`, montrer `erreur` et `message_site` ; **ne pas renvoyer automatiquement** (risque de doublon) : proposer à l'utilisateur de vérifier ses emails, puis seulement s'il le demande, réessayer avec `--navigateur` (voir Dépannage). Chaque envoi est journalisé dans `historique.jsonl` (dossier des données) : le consulter avant d'envoyer pour éviter une demande en double.
 
 ## Conditions de passage du SAS Quinette
 
@@ -77,7 +81,7 @@ Le pont de l'Eure n'a pas de condition (horaires seulement). Les trajets 3 et 5 
 - **Horaires seulement** (« quels passages vendredi ? ») : étape 3 uniquement, ne rien remplir ni envoyer.
 - **Aller-retour / plusieurs mouvements** : une simulation + une confirmation par mouvement (l'utilisateur peut confirmer les deux d'un coup après avoir vu les deux résumés).
 - **Autre bateau** : créer `~/.vauban-ai/bateaux/<nom>.json` (même format que l'exemple) et passer `--bateau bateaux/<nom>.json` (chemin relatif au dossier des données, ou absolu). Ne pas écraser `bateau.json`.
-- **Modifier le bateau** (longueur, téléphone…) : éditer `~/.vauban-ai/bateau.json` et montrer le résultat.
+- **Modifier le bateau** (longueur, téléphone…) : éditer `~/.vauban-ai/bateau.json` et montrer le résultat (en bac à sable : mettre à jour les instructions du projet ou la mémoire).
 - **Historique / doublon** : lire `~/.vauban-ai/historique.jsonl` (une ligne JSON par envoi) et résumer date, trajet, créneau, `ok`.
 
 ## Règles
@@ -88,10 +92,10 @@ Le pont de l'Eure n'a pas de condition (horaires seulement). Les trajets 3 et 5 
 
 ## Dépannage
 
-- Le script a besoin d'accéder à `www.lehavreplaisance.com` et `cdn.jsdelivr.net` (bibliothèque de validation du formulaire).
-- `passages` et `demande` pilotent un navigateur (Playwright + Chromium). Si le script répond « Playwright est introuvable », prévenir l'utilisateur (téléchargement d'environ 150 Mo) puis lancer une fois :
+- Accès réseau : `www.lehavreplaisance.com` doit être autorisé. Dans le bac à sable de Claude (liste de domaines autorisés), il faut ce nom exact : `lehavreplaisance.com` seul ne suffit pas (erreur 403).
+- **Mode navigateur, en secours** : `--navigateur` sur `passages` ou `demande` remplit le vrai formulaire dans Chromium (Playwright), avec captures d'écran dans le dossier des données. À n'utiliser que si la méthode HTTP échoue ou si le site a changé, et seulement sur un ordinateur. Si le script répond « Playwright est introuvable », prévenir l'utilisateur (téléchargement d'environ 150 Mo) puis lancer une fois :
   ```bash
   node "${CLAUDE_SKILL_DIR}/scripts/demande-passage.cjs" installer
   ```
-  `conditions` et `prochains` n'en ont pas besoin (Node.js 18+ suffit).
-- Si le site change (champs renommés), les sélecteurs sont en tête de `cmdDemande` / `loadPassages` dans le script.
+  Ce mode a aussi besoin de `cdn.jsdelivr.net` (bibliothèque de validation du formulaire).
+- Si le site change (champs renommés), voir `champsFormulaire` / `parseCreneaux` (HTTP) et `cmdDemandeNavigateur` / `loadPassages` (navigateur) dans le script.

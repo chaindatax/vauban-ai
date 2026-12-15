@@ -1,7 +1,7 @@
 {
   "name": "demande-passage",
   "displayName": "Demande de passage – Le Havre Plaisance",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Horaires, conditions du SAS Quinette (sassement, portes ouvertes, fort courant) et demandes de passage (écluse Quinette, pont de l'Eure) pour le Port Vauban et la Zone Technique de l'Escaut, Le Havre.",
   "author": {
     "name": "chaindatax",
