@@ -2,7 +2,7 @@
 
 Automatisation des [demandes de passage](https://www.lehavreplaisance.com/demande-de-passage/) Le Havre Plaisance (écluse Quinette, pont de l'Eure) par un agent IA.
 
-L'agent liste les créneaux proposés par le site, remplit le formulaire, montre un résumé et une capture, puis **n'envoie qu'après ta confirmation**.
+L'agent lit le calendrier et les créneaux proposés par le site, prépare la demande, montre un résumé, puis **n'envoie qu'après ta confirmation**. Le script n'a besoin que de Node.js : il marche dans Claude Code, Codex… et aussi dans Claude.ai et l'application Claude sur iPhone / iPad.
 
 ## Installation
 
@@ -15,7 +15,7 @@ Dans Claude Code, en deux commandes :
 
 Ou en une seule (Claude Code 2.1.275 ou plus récent) : `/plugin install demande-passage --marketplace chaindatax/vauban-ai`.
 
-- Autres agents (Claude.ai / Desktop, Codex, ChatGPT, Cursor…) : [docs/INSTALLATION.md](docs/INSTALLATION.md)
+- Claude.ai et Claude mobile (iPhone, iPad), Codex, ChatGPT, Cursor… : [docs/INSTALLATION.md](docs/INSTALLATION.md)
 - Instructions de l'agent : [plugins/demande-passage/skills/demande-passage/SKILL.md](plugins/demande-passage/skills/demande-passage/SKILL.md)
 
 ## Exemples de prompts
@@ -73,7 +73,6 @@ Ou en une seule (Claude Code 2.1.275 ou plus récent) : `/plugin install demande
 ## En ligne de commande (sans agent)
 
 ```bash
-npm install && npx playwright install chromium
 mkdir -p ~/.vauban-ai && cp plugins/demande-passage/skills/demande-passage/bateau.example.json ~/.vauban-ai/bateau.json   # puis renseigner son bateau
 alias vauban='node plugins/demande-passage/skills/demande-passage/scripts/demande-passage.cjs'   # pour raccourcir les exemples
 
@@ -81,6 +80,7 @@ vauban destinations
 vauban passages --destination 2 --date 2026-06-12
 vauban demande  --destination 2 --date 2026-06-12 --creneau soir            # simulation
 vauban demande  --destination 2 --date 2026-06-12 --creneau soir --envoyer  # envoi réel
+vauban demande  --destination 2 --date 2026-06-12 --creneau soir --nom "Mon Bateau" --longueur 9.5 --type voilier --email moi@example.com --telephone "06 00 00 00 00"   # sans fichier bateau
 
 # Conditions du SAS Quinette (calendrier des passages, sans navigateur)
 vauban conditions --date 2027-01-09 --destination 6
@@ -89,6 +89,8 @@ vauban prochains --condition fort-courant --date 2026-12-20 --sens sortie --nomb
 ```
 
 `--condition` : `sassement`, `portes-ouvertes` (ou `normal`), `fort-courant`. Filtrer par `--destination <1-6>` ou `--sens entree|sortie`.
+
+Aucune dépendance à installer. Mode de secours qui remplit le formulaire dans un vrai navigateur : `--navigateur` (après `npm install && npx playwright install chromium`).
 
 | `--destination` | Trajet |
 |---|---|
