@@ -8,9 +8,9 @@
  *       Liste les créneaux proposés par le site (aucun envoi).
  *
  *   demande   --destination <1-6> --date <AAAA-MM-JJ> --creneau <matin|soir|N>
- *             [--commentaire "..."] [--bateau data/bateau.json] [--envoyer]
+ *             [--commentaire "..."] [--bateau bateaux/autre.json] [--envoyer]
  *       Remplit le formulaire. Sans --envoyer : simulation (capture d'écran, rien n'est envoyé).
- *       Avec --envoyer : clique sur « Envoyer » et journalise dans data/historique.jsonl.
+ *       Avec --envoyer : clique sur « Envoyer » et journalise dans historique.jsonl (dossier des données).
  *
  *   conditions --date <AAAA-MM-JJ> [--au <AAAA-MM-JJ>] [--destination <1-6> | --sens entree|sortie] [--detail]
  *       Conditions de passage du SAS Quinette (sassement, portes ouvertes, fort courant)
@@ -24,18 +24,33 @@
  *   destinations
  *       Affiche la liste des trajets.
  *
+ *   donnees
+ *       Indique le dossier des données utilisateur (bateau, historique, captures) et ce qu'il contient.
+ *
+ *   installer
+ *       Installe Playwright + Chromium dans le dossier des données (nécessaire pour passages / demande
+ *       quand le script est utilisé hors du dépôt, par exemple installé comme plugin).
+ *
+ * Données utilisateur : ~/.vauban-ai/ (ou $VAUBAN_AI_HOME), hors du code, pour survivre aux mises à jour.
  * Sortie : JSON sur stdout (pour être lu par Claude ou un autre outil).
  */
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { createRequire } = require('module');
+const { spawnSync } = require('child_process');
 
 const URL_FORM = 'https://www.lehavreplaisance.com/demande-de-passage/';
 const URL_AJAX = 'https://www.lehavreplaisance.com/wp-admin/admin-ajax.php';
 const ORIGIN = 'https://www.lehavreplaisance.com';
-const ROOT = path.resolve(__dirname, '..');
-const OUT_DIR = path.join(ROOT, 'data', 'captures');
+const SKILL_DIR = path.resolve(__dirname, '..');
+const DATA_DIR = path.resolve(process.env.VAUBAN_AI_HOME || path.join(os.homedir(), '.vauban-ai'));
+const OUT_DIR = path.join(DATA_DIR, 'captures');
+const HISTORIQUE = path.join(DATA_DIR, 'historique.jsonl');
+const EXEMPLE_BATEAU = path.join(SKILL_DIR, 'bateau.example.json');
+const PLAYWRIGHT_VERSION = '^1.50.0';
 
 const DESTINATIONS = {
   1: 'Port Principal → Zone Technique de l’Escaut (SAS Quinette) – Entrée',
@@ -111,8 +126,17 @@ function parseDestination(v) {
   return String(n);
 }
 
+/** Playwright : à côté du code (dépôt cloné + npm install) ou dans le dossier des données (commande « installer »). */
+function loadPlaywright() {
+  try { return require('playwright'); } catch (e) { /* essai suivant */ }
+  try { return createRequire(path.join(DATA_DIR, 'package.json'))('playwright'); } catch (e) { /* absent */ }
+  fail('Playwright est introuvable : lancer la commande « installer » une fois (télécharge Playwright et Chromium, ~150 Mo)', {
+    commande: `node "${__filename}" installer`, dossier_donnees: DATA_DIR,
+  });
+}
+
 async function openForm() {
-  const { chromium } = require('playwright');
+  const { chromium } = loadPlaywright();
   const browser = await chromium.launch();
   const page = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1280, height: 1600 } });
   await page.goto(URL_FORM, { waitUntil: 'domcontentloaded' });
@@ -164,8 +188,8 @@ async function cmdPassages(opts) {
 }
 
 function loadBateau(file) {
-  const p = path.resolve(ROOT, file || 'data/bateau.json');
-  if (!fs.existsSync(p)) fail(`Fichier bateau introuvable : ${p} (copier data/bateau.example.json)`);
+  const p = path.resolve(DATA_DIR, file || 'bateau.json');
+  if (!fs.existsSync(p)) fail(`Fichier bateau introuvable : ${p}`, { exemple: EXEMPLE_BATEAU, dossier_donnees: DATA_DIR });
   const b = JSON.parse(fs.readFileSync(p, 'utf8'));
   const missing = ['nom', 'longueur', 'type', 'email', 'telephone'].filter(k => !b[k]);
   if (missing.length) fail('Champs manquants dans le fichier bateau', { manquants: missing, fichier: p });
@@ -241,7 +265,8 @@ async function cmdDemande(opts) {
       message_site: message, erreurs_formulaire: errors, captures: [capture, captureApres],
       horodatage: new Date().toISOString(),
     };
-    fs.appendFileSync(path.join(ROOT, 'data', 'historique.jsonl'), JSON.stringify(result) + '\n');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(HISTORIQUE, JSON.stringify(result) + '\n');
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exit(1);
   } finally { await browser.close(); }
@@ -444,6 +469,42 @@ async function cmdProchains(opts) {
   console.log(JSON.stringify(out, null, 2));
 }
 
+/* ---------- Données utilisateur et installation ---------- */
+
+function cmdDonnees() {
+  const existe = f => fs.existsSync(path.join(DATA_DIR, f));
+  const bateaux = existe('bateaux') ? fs.readdirSync(path.join(DATA_DIR, 'bateaux')).filter(f => f.endsWith('.json')) : [];
+  let playwright = false;
+  try { require.resolve('playwright'); playwright = true; } catch (e) {
+    try { createRequire(path.join(DATA_DIR, 'package.json')).resolve('playwright'); playwright = true; } catch (e2) { /* absent */ }
+  }
+  console.log(JSON.stringify({
+    ok: true,
+    dossier_donnees: DATA_DIR,
+    bateau: existe('bateau.json') ? path.join(DATA_DIR, 'bateau.json') : null,
+    autres_bateaux: bateaux.map(f => path.join(DATA_DIR, 'bateaux', f)),
+    historique: existe('historique.jsonl') ? HISTORIQUE : null,
+    captures: OUT_DIR,
+    exemple_bateau: EXEMPLE_BATEAU,
+    playwright_installe: playwright,
+  }, null, 2));
+}
+
+function cmdInstaller() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const pkg = path.join(DATA_DIR, 'package.json');
+  if (!fs.existsSync(pkg)) fs.writeFileSync(pkg, JSON.stringify({ name: 'vauban-ai-data', private: true }, null, 2) + '\n');
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  // La sortie des outils va sur stderr pour garder une sortie JSON propre sur stdout.
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: DATA_DIR, stdio: ['ignore', 'inherit', 'inherit'], shell: process.platform === 'win32' });
+  const r1 = run(npm, ['install', '--no-audit', '--no-fund', `playwright@${PLAYWRIGHT_VERSION}`]);
+  if (r1.status !== 0) fail("Échec de l'installation de Playwright (npm)", { dossier_donnees: DATA_DIR });
+  const cli = path.join(DATA_DIR, 'node_modules', 'playwright', 'cli.js');
+  const r2 = run(process.execPath, [cli, 'install', 'chromium']);
+  if (r2.status !== 0) fail("Échec du téléchargement de Chromium", { dossier_donnees: DATA_DIR });
+  console.log(JSON.stringify({ ok: true, dossier_donnees: DATA_DIR, playwright: path.dirname(cli) }, null, 2));
+}
+
 (async () => {
   const { cmd, opts } = parseArgs(process.argv.slice(2));
   if (cmd === 'destinations') return console.log(JSON.stringify({ ok: true, destinations: DESTINATIONS }, null, 2));
@@ -451,5 +512,7 @@ async function cmdProchains(opts) {
   if (cmd === 'demande') return cmdDemande(opts);
   if (cmd === 'conditions') return cmdConditions(opts);
   if (cmd === 'prochains') return cmdProchains(opts);
-  fail('Commande attendue : destinations | passages | demande | conditions | prochains');
+  if (cmd === 'donnees') return cmdDonnees();
+  if (cmd === 'installer') return cmdInstaller();
+  fail('Commande attendue : destinations | passages | demande | conditions | prochains | donnees | installer');
 })().catch(e => fail(e.message));
