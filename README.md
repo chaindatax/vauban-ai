@@ -100,3 +100,7 @@ vauban prochains --condition fort-courant --date 2026-12-20 --sens sortie --nomb
 | 6 | Port Vauban → Port Principal (pont de l'Eure + SAS Quinette) – sortie |
 
 Les données personnelles (`bateau.json`, `historique.jsonl`, `captures/`) sont dans `~/.vauban-ai/` (ou `$VAUBAN_AI_HOME`), hors du dépôt et du plugin. `vauban donnees` affiche leurs chemins.
+
+## Licence
+
+[MIT](LICENSE). Projet indépendant, non affilié à Le Havre Plaisance : il utilise les pages publiques du site du port, et les demandes restent soumises à la réponse de la capitainerie.

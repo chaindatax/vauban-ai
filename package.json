@@ -2,6 +2,7 @@
   "name": "vauban-ai",
   "private": true,
   "description": "Automatisation des demandes de passage Le Havre Plaisance",
+  "license": "MIT",
   "scripts": {
     "passages": "node plugins/demande-passage/skills/demande-passage/scripts/demande-passage.cjs passages",
     "demande": "node plugins/demande-passage/skills/demande-passage/scripts/demande-passage.cjs demande",
