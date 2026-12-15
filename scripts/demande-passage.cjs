@@ -12,6 +12,15 @@
  *       Remplit le formulaire. Sans --envoyer : simulation (capture d'écran, rien n'est envoyé).
  *       Avec --envoyer : clique sur « Envoyer » et journalise dans data/historique.jsonl.
  *
+ *   conditions --date <AAAA-MM-JJ> [--au <AAAA-MM-JJ>] [--destination <1-6> | --sens entree|sortie] [--detail]
+ *       Conditions de passage du SAS Quinette (sassement, portes ouvertes, fort courant)
+ *       pour un jour ou une période, d'après le calendrier des passages du site (aucun envoi).
+ *
+ *   prochains  --condition <sassement|portes-ouvertes|fort-courant> --date <AAAA-MM-JJ>
+ *              [--heure HH:MM] [--destination <1-6> | --sens entree|sortie]
+ *              [--nombre N] [--jours N] [--apres]
+ *       Passages du SAS Quinette de ce type les plus proches de la date (avant et après).
+ *
  *   destinations
  *       Affiche la liste des trajets.
  *
@@ -21,9 +30,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
 
 const URL_FORM = 'https://www.lehavreplaisance.com/demande-de-passage/';
+const URL_AJAX = 'https://www.lehavreplaisance.com/wp-admin/admin-ajax.php';
+const ORIGIN = 'https://www.lehavreplaisance.com';
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'data', 'captures');
 
@@ -36,6 +46,27 @@ const DESTINATIONS = {
   6: 'Port Vauban → Port Principal (Pont de l’Eure + SAS Quinette) – Sortie',
 };
 const TYPES = { voilier: '1', moteur: '2', multicoque: '3' };
+
+// Calendrier des passages (https://www.lehavreplaisance.com/calendrier-des-passages/)
+// data-type : 0 = pont de l'Eure, 1 = écluse Quinette entrée, 2 = écluse Quinette sortie.
+const OUVRAGES = {
+  0: { ouvrage: "Pont de l'Eure", sens: null },
+  1: { ouvrage: 'SAS Quinette', sens: 'entree' },
+  2: { ouvrage: 'SAS Quinette', sens: 'sortie' },
+};
+// Ouvrages franchis par trajet (même filtre que le calendrier du site).
+const OUVRAGES_TRAJET = { 1: ['1'], 2: ['0', '1'], 3: ['0'], 4: ['2'], 5: ['0'], 6: ['0', '2'] };
+// Légende du site : data-current="1" = fort courant ; data-passage="2" = portes ouvertes ; sinon sassement.
+const CONDITIONS = {
+  sassement: 'Passage en sassement (environ 30 minutes)',
+  'portes-ouvertes': 'Passage en portes ouvertes',
+  'fort-courant': 'Passage avec fort courant dans le sas',
+};
+const ALIAS_CONDITIONS = {
+  sassement: 'sassement', sasement: 'sassement', sas: 'sassement',
+  'portes-ouvertes': 'portes-ouvertes', portesouvertes: 'portes-ouvertes', normal: 'portes-ouvertes', ouvert: 'portes-ouvertes', 'portes-ouverte': 'portes-ouvertes',
+  'fort-courant': 'fort-courant', fortcourant: 'fort-courant', courant: 'fort-courant',
+};
 const PERIODES = { matin: '1', soir: '2' };
 
 function parseArgs(argv) {
@@ -81,6 +112,7 @@ function parseDestination(v) {
 }
 
 async function openForm() {
+  const { chromium } = require('playwright');
   const browser = await chromium.launch();
   const page = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1280, height: 1600 } });
   await page.goto(URL_FORM, { waitUntil: 'domcontentloaded' });
@@ -215,10 +247,209 @@ async function cmdDemande(opts) {
   } finally { await browser.close(); }
 }
 
+/* ---------- Calendrier des passages : conditions du SAS Quinette ---------- */
+
+function parseDateSimple(s, label = 'date') {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) fail(`${label} attendue au format AAAA-MM-JJ`, { recu: s });
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (date.getMonth() !== Number(m[2]) - 1) fail(`${label} invalide`, { recu: s });
+  return date;
+}
+
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const startOfToday = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
+
+/** Ouvrages (data-type) à retenir selon --destination ou --sens ; null = tous. */
+function filtreOuvrages(opts) {
+  if (opts.destination && opts.sens) fail('Donner --destination ou --sens, pas les deux');
+  if (opts.destination) return OUVRAGES_TRAJET[parseDestination(opts.destination)];
+  if (opts.sens) {
+    const sens = String(opts.sens).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    if (sens === 'entree') return ['1'];
+    if (sens === 'sortie') return ['2'];
+    fail('--sens attendu : entree ou sortie', { recu: opts.sens });
+  }
+  return null;
+}
+
+function parseCondition(v) {
+  const k = String(v || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/[\s_]+/g, '-');
+  const c = ALIAS_CONDITIONS[k] || ALIAS_CONDITIONS[k.replace(/-/g, '')];
+  if (!c) fail('--condition attendue : sassement, portes-ouvertes (normal) ou fort-courant', { recu: v });
+  return c;
+}
+
+/** Analyse le HTML renvoyé par le calendrier (un mois). */
+function parseCalendrier(html) {
+  const head = /data-year="(\d{4})"\s+data-month="(\d{2})"/.exec(html);
+  if (!head) return null;
+  const annee = Number(head[1]), mois = Number(head[2]);
+  const passages = [];
+  const re = /lhp-timetable-body-item-day[^>]*>\s*(\d{2})\/(\d{2})\s*<|<div class="lhp-timetable-content-passage(?:\s[^"]*)?"([^>]*)>\s*(\d{1,2})H(\d{2})/g;
+  let jour = null, m;
+  while ((m = re.exec(html))) {
+    if (m[1]) {
+      const mo = Number(m[2]);
+      const y = mo === mois ? annee : (mo === 12 && mois === 1 ? annee - 1 : (mo === 1 && mois === 12 ? annee + 1 : annee));
+      jour = `${y}-${m[2]}-${m[1]}`;
+      continue;
+    }
+    if (!jour) continue;
+    const attr = name => (new RegExp(`data-${name}="(\\d+)"`).exec(m[3]) || [])[1];
+    const type = attr('type');
+    const info = OUVRAGES[type];
+    if (!info) continue;
+    const condition = type === '0' ? null
+      : attr('current') === '1' ? 'fort-courant'
+      : attr('passage') === '2' ? 'portes-ouvertes' : 'sassement';
+    passages.push({
+      date: jour, heure: `${m[4].padStart(2, '0')}:${m[5]}`, type,
+      ouvrage: info.ouvrage, sens: info.sens, condition,
+    });
+  }
+  return { annee, mois, passages };
+}
+
+/** Récupère le calendrier d'un mois (le site déduit l'année : mois à venir sur 12 mois glissants). */
+async function fetchCalendrierMois(month) {
+  const body = new URLSearchParams({
+    action: 'lhplaisance_get_passages_calendar',
+    'data[action]': 'get',
+    'data[type]': 'timetablePassage',
+    'data[origin]': ORIGIN,
+    'data[template]': 'site/timetable/calendar',
+    'data[query][core][date][type]': 'month',
+    'data[query][core][date][value]': String(month).padStart(2, '0'),
+  });
+  const res = await fetch(URL_AJAX, {
+    method: 'POST', body,
+    headers: { 'User-Agent': 'Mozilla/5.0 (vauban-ai)', 'X-Requested-With': 'XMLHttpRequest' },
+  });
+  if (!res.ok) throw new Error(`Calendrier indisponible (HTTP ${res.status})`);
+  return parseCalendrier(await res.text());
+}
+
+/** Passages entre deux dates incluses (requêtes mois par mois). */
+async function loadCalendrier(debut, fin) {
+  const passages = [];
+  const moisVides = [];
+  const cursor = new Date(debut.getFullYear(), debut.getMonth(), 1);
+  while (cursor <= fin) {
+    const cal = await fetchCalendrierMois(cursor.getMonth() + 1);
+    const cle = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
+    // Le site ne connaît que le mois : si l'année renvoyée diffère, ce mois n'est pas couvert.
+    if (!cal || cal.annee !== cursor.getFullYear() || !cal.passages.length) moisVides.push(cle);
+    else passages.push(...cal.passages);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  const d0 = iso(debut), d1 = iso(fin);
+  return { passages: passages.filter(p => p.date >= d0 && p.date <= d1), moisVides };
+}
+
+function avecJour(p) {
+  const [y, mo, d] = p.date.split('-').map(Number);
+  const { type, ...rest } = p;
+  return { ...rest, jour: JOURS[new Date(y, mo - 1, d).getDay()], libelle_condition: p.condition ? CONDITIONS[p.condition] : null };
+}
+
+async function cmdConditions(opts) {
+  const debut = parseDateSimple(opts.date);
+  const fin = opts.au ? parseDateSimple(opts.au, '--au') : debut;
+  if (fin < debut) fail('--au doit être postérieure à --date');
+  if ((fin - debut) / 864e5 > 92) fail('Période limitée à 3 mois');
+  const today = startOfToday();
+  if (fin < today) fail('Le calendrier ne publie pas les passages passés', { recu: opts.au || opts.date });
+  const types = filtreOuvrages(opts);
+
+  const { passages, moisVides } = await loadCalendrier(debut < today ? today : debut, fin);
+  const retenus = passages.filter(p => !types || types.includes(p.type));
+
+  const jours = {};
+  for (const p of retenus) (jours[p.date] ||= []).push(avecJour(p));
+  const resume = Object.entries(jours).map(([date, ps]) => {
+    const q = ps.filter(p => p.condition);
+    return {
+      date, jour: ps[0].jour,
+      quinette: q.map(p => `${p.heure} ${p.sens} : ${p.condition}`),
+      pont_de_l_eure: ps.filter(p => !p.condition).map(p => p.heure),
+    };
+  });
+
+  const out = {
+    ok: true,
+    du: iso(debut), au: iso(fin),
+    filtre: opts.destination ? DESTINATIONS[Number(opts.destination)] : (opts.sens ? `SAS Quinette – ${opts.sens}` : 'tous les ouvrages'),
+    legende: CONDITIONS,
+    resume,
+  };
+  if (opts.detail === true) out.passages = retenus.map(avecJour);
+  if (types && !types.some(t => t !== '0')) out.remarque = "Ce trajet ne passe pas par le SAS Quinette : seul l'horaire du pont de l'Eure s'applique.";
+  if (moisVides.length) out.mois_sans_donnees = moisVides;
+  if (!retenus.length) out.remarque = out.remarque || "Aucun passage publié sur cette période (calendrier pas encore publié, ou date passée).";
+  console.log(JSON.stringify(out, null, 2));
+}
+
+async function cmdProchains(opts) {
+  const condition = parseCondition(opts.condition);
+  const ref = parseDateSimple(opts.date);
+  const heure = opts.heure && opts.heure !== true ? String(opts.heure) : '12:00';
+  const hm = /^(\d{1,2})[:hH](\d{2})$/.exec(heure);
+  if (!hm) fail('--heure attendue au format HH:MM', { recu: opts.heure });
+  ref.setHours(Number(hm[1]), Number(hm[2]), 0, 0);
+  const nombre = opts.nombre ? Math.max(1, Math.min(50, Number(opts.nombre) || 5)) : 5;
+  const jours = opts.jours ? Math.max(1, Math.min(120, Number(opts.jours) || 30)) : 30;
+  const seulementApres = opts.apres === true;
+
+  const types = (filtreOuvrages(opts) || ['1', '2']).filter(t => t !== '0');
+  if (!types.length) fail("Ce trajet ne passe pas par le SAS Quinette : il n'y a pas de condition de passage (pont de l'Eure seulement)", { destination: DESTINATIONS[Number(opts.destination)] });
+
+  const today = startOfToday();
+  let debut = new Date(ref); debut.setHours(0, 0, 0, 0);
+  if (!seulementApres) debut.setDate(debut.getDate() - jours);
+  if (debut < today) debut = today;
+  const fin = new Date(ref); fin.setHours(0, 0, 0, 0); fin.setDate(fin.getDate() + jours);
+
+  const { passages, moisVides } = await loadCalendrier(debut, fin);
+  const now = new Date();
+  const candidats = passages
+    .filter(p => types.includes(p.type) && p.condition === condition)
+    .map(p => {
+      const [y, mo, d] = p.date.split('-').map(Number);
+      const [h, mi] = p.heure.split(':').map(Number);
+      const t = new Date(y, mo - 1, d, h, mi);
+      return { p, t, ecart: (t - ref) / 60000 };
+    })
+    .filter(c => c.t >= now && (!seulementApres || c.ecart >= 0))
+    .sort((a, b) => Math.abs(a.ecart) - Math.abs(b.ecart) || a.ecart - b.ecart)
+    .slice(0, nombre)
+    .map(({ p, ecart }) => {
+      const e = Math.round(ecart);
+      const j = Math.trunc(Math.abs(e) / 1440), h = Math.trunc((Math.abs(e) % 1440) / 60), mi = Math.abs(e) % 60;
+      return { ...avecJour(p), ecart: `${e < 0 ? '-' : '+'}${j ? j + ' j ' : ''}${h} h ${String(mi).padStart(2, '0')}`, avant_reference: e < 0 };
+    });
+
+  const out = {
+    ok: true,
+    condition, libelle_condition: CONDITIONS[condition],
+    reference: `${iso(ref)} ${heure.replace(/[hH]/, ':')}`,
+    sens: types.map(t => OUVRAGES[t].sens),
+    fenetre: { du: iso(debut), au: iso(fin) },
+    passages: candidats,
+  };
+  if (opts.destination) out.destination = DESTINATIONS[Number(opts.destination)];
+  if (moisVides.length) out.mois_sans_donnees = moisVides;
+  if (!candidats.length) out.remarque = `Aucun passage « ${condition} » dans la fenêtre ; élargir avec --jours (max 120).`;
+  console.log(JSON.stringify(out, null, 2));
+}
+
 (async () => {
   const { cmd, opts } = parseArgs(process.argv.slice(2));
   if (cmd === 'destinations') return console.log(JSON.stringify({ ok: true, destinations: DESTINATIONS }, null, 2));
   if (cmd === 'passages') return cmdPassages(opts);
   if (cmd === 'demande') return cmdDemande(opts);
-  fail('Commande attendue : destinations | passages | demande');
+  if (cmd === 'conditions') return cmdConditions(opts);
+  if (cmd === 'prochains') return cmdProchains(opts);
+  fail('Commande attendue : destinations | passages | demande | conditions | prochains');
 })().catch(e => fail(e.message));

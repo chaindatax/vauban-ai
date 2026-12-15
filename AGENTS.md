@@ -2,7 +2,7 @@
 
 Ce dépôt automatise les demandes de passage (écluse Quinette, pont de l'Eure) de Le Havre Plaisance.
 
-Pour toute demande liée à un passage, une entrée ou une sortie du Port Vauban ou de la Zone Technique de l'Escaut, ou aux horaires de ces ouvrages, lis et suis **`.claude/skills/demande-passage/SKILL.md`**.
+Pour toute demande liée à un passage, une entrée ou une sortie du Port Vauban ou de la Zone Technique de l'Escaut, aux horaires de ces ouvrages ou aux conditions de passage du SAS Quinette (sassement, portes ouvertes, fort courant), lis et suis **`.claude/skills/demande-passage/SKILL.md`**.
 
 Règles essentielles (détaillées dans le skill) :
 - Utiliser `node scripts/demande-passage.cjs` depuis la racine du dépôt (sortie JSON).

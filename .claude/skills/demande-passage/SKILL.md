@@ -1,6 +1,6 @@
 ---
 name: demande-passage
-description: Faire une demande de passage (écluse Quinette / pont de l'Eure) auprès de Le Havre Plaisance via le formulaire https://www.lehavreplaisance.com/demande-de-passage/. Utiliser quand l'utilisateur veut entrer ou sortir du Port Vauban ou de la Zone Technique de l'Escaut, connaître les horaires de passage d'un jour, ou envoyer / préparer une demande de passage.
+description: Faire une demande de passage (écluse Quinette / pont de l'Eure) auprès de Le Havre Plaisance via le formulaire https://www.lehavreplaisance.com/demande-de-passage/. Utiliser quand l'utilisateur veut entrer ou sortir du Port Vauban ou de la Zone Technique de l'Escaut, connaître les horaires de passage d'un jour, connaître les conditions de passage du SAS Quinette (sassement, portes ouvertes / passage normal, fort courant) ou trouver les passages d'un de ces types les plus proches d'une date, ou envoyer / préparer une demande de passage.
 ---
 
 # Demande de passage – Le Havre Plaisance
@@ -37,6 +37,32 @@ Tout passe par `scripts/demande-passage.cjs` (Playwright, sortie JSON). Lancer d
    `--creneau` accepte `matin`, `soir` ou le numéro `item` renvoyé par `passages`. Montrer le résumé et la capture (`capture`) à l'utilisateur.
 5. **Confirmation explicite obligatoire** : n'envoyer qu'après un « oui / envoie » de l'utilisateur sur ce résumé précis. Puis relancer la même commande avec `--envoyer`.
 6. **Compte rendu** : rapporter `ok`, `message_site` et `url_apres_envoi`. Si `ok` est `false`, montrer `erreurs_formulaire` et la capture après envoi ; ne pas renvoyer automatiquement (risque de doublon). Chaque envoi est journalisé dans `data/historique.jsonl` : le consulter avant d'envoyer pour éviter une demande en double.
+
+## Conditions de passage du SAS Quinette
+
+Source : le [calendrier des passages](https://www.lehavreplaisance.com/calendrier-des-passages/), lu en HTTP simple (pas de navigateur, rien n'est envoyé). Chaque passage du SAS Quinette a une condition :
+
+| `condition` | Légende du site | Remarque |
+|---|---|---|
+| `sassement` | Passage en sassement | Environ 30 minutes dans le sas |
+| `portes-ouvertes` | Passage en portes ouvertes | Le « passage normal » (alias `normal`) |
+| `fort-courant` | Passage avec fort courant dans le sas | Prudence, prévoir l'amarrage |
+
+Le pont de l'Eure n'a pas de condition (horaires seulement). Les trajets 3 et 5 ne passent pas par le SAS Quinette. Filtrer avec `--destination <1-6>` (sens déduit du trajet) ou `--sens entree|sortie` (entrée = depuis le Port Principal vers le bassin).
+
+- **Conditions d'un jour ou d'une période** (« comment se passe le sas samedi ? ») :
+  ```bash
+  node scripts/demande-passage.cjs conditions --date 2027-01-09 --destination 6
+  node scripts/demande-passage.cjs conditions --date 2027-01-08 --au 2027-01-11 --sens entree   # 3 mois max
+  ```
+  Lire `resume` (par jour : `quinette` = « heure sens : condition », `pont_de_l_eure` = horaires). `--detail` ajoute la liste complète.
+- **Passages d'un type les plus proches d'une date** (« le prochain passage en portes ouvertes après le 15 ? », « quand éviter le fort courant ? ») :
+  ```bash
+  node scripts/demande-passage.cjs prochains --condition portes-ouvertes --date 2027-01-15 --destination 2 [--heure 18:00] [--nombre 5] [--jours 30] [--apres]
+  ```
+  Trié par proximité avec la date (`--heure`, 12:00 par défaut) ; `ecart` et `avant_reference` indiquent de combien avant / après. `--apres` ne garde que les passages après la référence ; `--jours` élargit la fenêtre (30 par défaut, 120 max). Les passages déjà passés sont exclus.
+- `mois_sans_donnees` : mois dont le calendrier n'est pas encore publié par le port. Le dire à l'utilisateur plutôt que de conclure qu'il n'y a pas de passage.
+- Pour une demande de passage, on peut annoncer la condition du créneau choisi (même date, même heure du SAS Quinette que dans `passages`).
 
 ## Autres demandes courantes
 
