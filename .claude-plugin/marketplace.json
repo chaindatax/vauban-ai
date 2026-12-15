@@ -1,0 +1,13 @@
+{
+  "name": "vauban-ai",
+  "description": "Plugins pour les plaisanciers du Havre (Port Vauban).",
+  "owner": { "name": "chaindatax", "url": "https://github.com/chaindatax" },
+  "plugins": [
+    {
+      "name": "demande-passage",
+      "source": "./plugins/demande-passage",
+      "description": "Horaires, conditions du SAS Quinette et demandes de passage Le Havre Plaisance (écluse Quinette, pont de l'Eure).",
+      "category": "productivity"
+    }
+  ]
+}

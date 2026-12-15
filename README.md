@@ -4,8 +4,19 @@ Automatisation des [demandes de passage](https://www.lehavreplaisance.com/demand
 
 L'agent liste les créneaux proposés par le site, remplit le formulaire, montre un résumé et une capture, puis **n'envoie qu'après ta confirmation**.
 
-- Installation dans ton agent (Claude Code, Claude.ai / Desktop, ChatGPT / Codex, autres) : [docs/INSTALLATION.md](docs/INSTALLATION.md)
-- Instructions de l'agent : [.claude/skills/demande-passage/SKILL.md](.claude/skills/demande-passage/SKILL.md)
+## Installation
+
+Dans Claude Code, en deux commandes :
+
+```
+/plugin marketplace add chaindatax/vauban-ai
+/plugin install demande-passage@vauban-ai
+```
+
+Ou en une seule (Claude Code 2.1.275 ou plus récent) : `/plugin install demande-passage --marketplace chaindatax/vauban-ai`.
+
+- Autres agents (Claude.ai / Desktop, Codex, ChatGPT, Cursor…) : [docs/INSTALLATION.md](docs/INSTALLATION.md)
+- Instructions de l'agent : [plugins/demande-passage/skills/demande-passage/SKILL.md](plugins/demande-passage/skills/demande-passage/SKILL.md)
 
 ## Exemples de prompts
 
@@ -63,17 +74,18 @@ L'agent liste les créneaux proposés par le site, remplit le formulaire, montre
 
 ```bash
 npm install && npx playwright install chromium
-cp data/bateau.example.json data/bateau.json   # puis renseigner son bateau
+mkdir -p ~/.vauban-ai && cp plugins/demande-passage/skills/demande-passage/bateau.example.json ~/.vauban-ai/bateau.json   # puis renseigner son bateau
+alias vauban='node plugins/demande-passage/skills/demande-passage/scripts/demande-passage.cjs'   # pour raccourcir les exemples
 
-node scripts/demande-passage.cjs destinations
-node scripts/demande-passage.cjs passages --destination 2 --date 2026-06-12
-node scripts/demande-passage.cjs demande  --destination 2 --date 2026-06-12 --creneau soir            # simulation
-node scripts/demande-passage.cjs demande  --destination 2 --date 2026-06-12 --creneau soir --envoyer  # envoi réel
+vauban destinations
+vauban passages --destination 2 --date 2026-06-12
+vauban demande  --destination 2 --date 2026-06-12 --creneau soir            # simulation
+vauban demande  --destination 2 --date 2026-06-12 --creneau soir --envoyer  # envoi réel
 
 # Conditions du SAS Quinette (calendrier des passages, sans navigateur)
-node scripts/demande-passage.cjs conditions --date 2027-01-09 --destination 6
-node scripts/demande-passage.cjs conditions --date 2027-01-08 --au 2027-01-11 --sens entree
-node scripts/demande-passage.cjs prochains --condition fort-courant --date 2026-12-20 --sens sortie --nombre 3
+vauban conditions --date 2027-01-09 --destination 6
+vauban conditions --date 2027-01-08 --au 2027-01-11 --sens entree
+vauban prochains --condition fort-courant --date 2026-12-20 --sens sortie --nombre 3
 ```
 
 `--condition` : `sassement`, `portes-ouvertes` (ou `normal`), `fort-courant`. Filtrer par `--destination <1-6>` ou `--sens entree|sortie`.
@@ -87,4 +99,8 @@ node scripts/demande-passage.cjs prochains --condition fort-courant --date 2026-
 | 5 | Zone Technique de l'Escaut → Port Vauban (pont de l'Eure) – entrée |
 | 6 | Port Vauban → Port Principal (pont de l'Eure + SAS Quinette) – sortie |
 
-`data/bateau.json`, `data/historique.jsonl` et `data/captures/` restent en local (ignorés par git).
+Les données personnelles (`bateau.json`, `historique.jsonl`, `captures/`) sont dans `~/.vauban-ai/` (ou `$VAUBAN_AI_HOME`), hors du dépôt et du plugin. `vauban donnees` affiche leurs chemins.
+
+## Licence
+
+[MIT](LICENSE). Projet indépendant, non affilié à Le Havre Plaisance : il utilise les pages publiques du site du port, et les demandes restent soumises à la réponse de la capitainerie.
